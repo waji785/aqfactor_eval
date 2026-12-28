@@ -2,7 +2,7 @@
 
 # aqfactor-eval
 
-**因子评估与诊断工具包：不要只看 IC，还要问它是不是真的、干不干净、能不能交易**
+**因子评估与诊断工具包**
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Version](https://img.shields.io/badge/version-0.1.0-blue)]()
