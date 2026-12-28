@@ -41,7 +41,22 @@ class CliDemoTests(unittest.TestCase):
             self.assertIn("aqfactor-eval", html)
             self.assertIn("synthetic_alpha", html)
             self.assertIn("lookahead_5d", html)
-            self.assertTrue(os.path.isfile(result["paths"]["diagnostics_report_html"]))
+            self.assertIn("Visual diagnostics", html)
+            self.assertIn("<svg", html)
+            diag_html_path = result["paths"]["diagnostics_report_html"]
+            self.assertTrue(os.path.isfile(diag_html_path))
+            with open(diag_html_path, encoding="utf-8") as fh:
+                diag_html = fh.read()
+            self.assertIn("<svg", diag_html)
+            self.assertIn("Diagnostics gate matrix", diag_html)
+            charts = result["charts"]
+            self.assertGreaterEqual(len(charts), 8)
+            for title, svg in charts.items():
+                self.assertIn("<svg", svg)
+                self.assertNotIn("<script", svg.lower())
+            self.assertEqual(len(payload["charts"]), len(charts))
+            for p in payload["charts"].values():
+                self.assertTrue(os.path.isfile(p), p)
 
     def test_cli_demo_command(self):
         with tempfile.TemporaryDirectory() as td:
@@ -62,6 +77,8 @@ class CliDemoTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             inp = os.path.join(td, "panel.csv")
             out_json = os.path.join(td, "eval.json")
+            charts_dir = os.path.join(td, "charts")
+            report_html = os.path.join(td, "factor_report.html")
             panel[cols].to_csv(inp, index=False)
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
@@ -69,15 +86,27 @@ class CliDemoTests(unittest.TestCase):
                     "evaluate", "--input", inp, "--factor", "synth_signal",
                     "--fwd", "5", "--fwd-col", "fwd_5", "--min-n", "100",
                     "--n-tests", "3", "--json", out_json,
+                    "--charts-dir", charts_dir, "--report-html", report_html,
                 ])
             self.assertEqual(rc, 0)
             self.assertTrue(os.path.isfile(out_json))
+            self.assertTrue(os.path.isfile(report_html))
+            with open(report_html, encoding="utf-8") as fh:
+                report = fh.read()
+            self.assertIn("<svg", report)
+            self.assertIn("synth_signal", report)
+            self.assertIn("Visual diagnostics", report)
+            chart_files = sorted(os.listdir(charts_dir))
+            self.assertGreaterEqual(len(chart_files), 4)
+            self.assertTrue(all(f.endswith(".svg") for f in chart_files))
             with open(out_json, encoding="utf-8") as fh:
                 payload = json.load(fh)
             self.assertEqual(payload["ledger_row"]["factor"], "synth_signal")
             self.assertGreater(payload["ledger_row"]["n_days"], 10)
             self.assertGreater(payload["ledger_row"]["ic"], 0.0)
+            self.assertGreaterEqual(len(payload["chart_files"]), 4)
             self.assertIn("factor=synth_signal", buf.getvalue())
+            self.assertIn("report:", buf.getvalue())
 
     def test_cli_evaluate_builds_forward_return_from_close(self):
         panel = make_synthetic_panel(n_stocks=120, n_days=80, seed=32)

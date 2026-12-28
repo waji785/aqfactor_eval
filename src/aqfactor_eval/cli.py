@@ -6,16 +6,19 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 
 import pandas as pd
 
 from . import __version__
+from . import config as C
 from .demo import run_demo
 from .evaluation import evaluate_factor
+from .metrics import daily_rank_ic, horizon_ic_table
 from .panel import add_forward_returns, normalize_panel
-from .report import _safe_json, write_json
+from .report import _safe_json, write_evaluate_html, write_json
 from .spec import TestSpec
+from .viz import safe_slug, single_factor_charts, write_svg
 
 
 def _load_table(path: str) -> pd.DataFrame:
@@ -57,6 +60,36 @@ def cmd_demo(args: argparse.Namespace) -> int:
     return 0
 
 
+def _evaluate_charts(panel: pd.DataFrame, factor: str, fwd_col: str,
+                     ev: Any, spec: TestSpec) -> Dict[str, Any]:
+    work = panel.copy()
+    tmp_col = "__aqfe_cli_factor__"
+    while tmp_col in work.columns:
+        tmp_col = "_" + tmp_col
+    work[tmp_col] = pd.to_numeric(panel[factor], errors="coerce")
+    ics, dates = daily_rank_ic(
+        work, tmp_col, fwd_col=fwd_col,
+        min_n=spec.min_n, min_finite=spec.min_finite,
+    )
+    decay = None
+    try:
+        decay = horizon_ic_table(
+            panel, factor, horizons=C.DEFAULT_HORIZONS,
+            price_col="close", min_n=spec.min_n, min_finite=spec.min_finite,
+        )
+    except Exception:
+        decay = None
+    return single_factor_charts(
+        ics,
+        dates=dates,
+        quantile=ev.quantile,
+        decay=decay,
+        neutralization=ev.neutralization or None,
+        half_sample=ev.split_half,
+        title_prefix=factor,
+    )
+
+
 def cmd_evaluate(args: argparse.Namespace) -> int:
     raw = _load_table(args.input)
     panel = normalize_panel(raw)
@@ -92,14 +125,34 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
         neutralization=bool(args.neutralize),
     )
     ev = evaluate_factor(panel, args.factor, spec=spec, ref_cols=ref_cols)
-    payload = _safe_json({"spec": spec.to_dict(), "evaluation": ev.to_dict(),
-                          "ledger_row": ev.ledger_row()})
+    row = ev.ledger_row()
+    charts: Dict[str, str] = {}
+    chart_files: Dict[str, str] = {}
+    if getattr(args, "report_html", "") or getattr(args, "charts_dir", ""):
+        charts = _evaluate_charts(panel, args.factor, fwd_col, ev, spec)
+    if getattr(args, "charts_dir", ""):
+        out_dir = Path(args.charts_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for title, svg in charts.items():
+            p = out_dir / (safe_slug(title).lower() + ".svg")
+            write_svg(str(p), svg)
+            chart_files[title] = str(p)
+    payload = _safe_json({
+        "spec": spec.to_dict(),
+        "evaluation": ev.to_dict(),
+        "ledger_row": row,
+        "chart_files": chart_files,
+    })
     if args.json:
         write_json(args.json, payload)
-    row = ev.ledger_row()
     print(f"factor={row.get('factor')} n_days={row.get('n_days')} "
           f"IC={row.get('ic')} t_nw={row.get('t_nw')} "
           f"pass_ic={row.get('pass_ic')} coverage={row.get('coverage')}")
+    if getattr(args, "report_html", ""):
+        write_evaluate_html(row, charts, args.report_html)
+        print(f"report: {args.report_html}")
+    if getattr(args, "charts_dir", ""):
+        print(f"charts: {len(chart_files)} SVG -> {args.charts_dir}")
     if args.print_json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     if args.json:
@@ -133,6 +186,8 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--ref-cols", default="", help="comma-separated reference factor columns")
     e.add_argument("--neutralize", action="store_true", help="also compute industry+cap neutralized IC")
     e.add_argument("--json", default="", help="write full evaluation JSON")
+    e.add_argument("--charts-dir", default="", help="write SVG charts to this directory")
+    e.add_argument("--report-html", default="", help="write standalone single-factor HTML report")
     e.add_argument("--print-json", action="store_true")
     e.set_defaults(func=cmd_evaluate)
     return p

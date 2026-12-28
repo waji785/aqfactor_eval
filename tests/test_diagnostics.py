@@ -173,6 +173,7 @@ class DiagnosticsTests(unittest.TestCase):
             paths = rep.write(td)
             for p in paths.values():
                 self.assertTrue(os.path.isfile(p), p)
+            self.assertIn("gate_matrix_svg", paths)
             with open(paths["details_json"], encoding="utf-8") as fh:
                 details = json.load(fh)
             self.assertEqual(len(details), 2)
@@ -185,7 +186,11 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertIn("aqfactor-eval", html)
             self.assertIn("synthetic.lookahead_5d", html)
             self.assertIn("future_truncation", html)
+            self.assertIn("<svg", html)
+            self.assertIn("Diagnostics gate matrix", html)
             self.assertTrue(os.path.isfile(paths["summary_csv"]))
+            with open(paths["gate_matrix_svg"], encoding="utf-8") as fh:
+                self.assertIn("<svg", fh.read())
         d = rep.to_dict()
         self.assertEqual(d["panel"]["stocks"], 150)
         self.assertEqual(len(d["details"]), 2)

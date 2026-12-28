@@ -124,8 +124,9 @@ class DiagnosticsReport:
         }
 
     def write(self, out_dir: str) -> Dict[str, str]:
-        """Write summary CSV, details JSON, run JSON and standalone HTML."""
+        """Write summary CSV, details JSON, run JSON, gate SVG and standalone HTML."""
         from .report import write_json, write_diagnostics_html
+        from .viz import gate_matrix_svg, write_svg
 
         os.makedirs(out_dir, exist_ok=True)
         summary_path = os.path.join(out_dir, "diagnostics_summary.csv")
@@ -135,13 +136,26 @@ class DiagnosticsReport:
         self.summary.to_csv(summary_path, index=False, encoding="utf-8-sig")
         write_json(details_path, self.details)
         write_json(run_path, self.to_dict() | {"factors": self.summary.to_dict(orient="records")})
-        write_diagnostics_html(self, html_path)
-        return {
+        charts: Optional[Dict[str, str]] = None
+        gate_path = ""
+        if self.summary is not None and not self.summary.empty:
+            try:
+                gate_svg = gate_matrix_svg(self.summary)
+                gate_path = os.path.join(out_dir, "charts", "gate_matrix.svg")
+                write_svg(gate_path, gate_svg)
+                charts = {"Diagnostics gate matrix": gate_svg}
+            except Exception:
+                charts = None
+        write_diagnostics_html(self, html_path, charts=charts)
+        result = {
             "summary_csv": summary_path,
             "details_json": details_path,
             "run_json": run_path,
             "html": html_path,
         }
+        if gate_path:
+            result["gate_matrix_svg"] = gate_path
+        return result
 
 
 def _key_columns(panel: pd.DataFrame) -> List[str]:

@@ -15,6 +15,9 @@ FORBIDDEN = (
     "config.settings",
     "open_source/aqbt_eval",
     "f:/stock",
+    "matplotlib",
+    "plotly",
+    "bokeh",
 )
 
 
@@ -33,7 +36,8 @@ class PackageHygieneTests(unittest.TestCase):
         self.assertIn('name = "aqfactor-eval"', text)
         self.assertIn("numpy", text)
         self.assertIn("pandas", text)
-        for bad in ("tushare", "tdxpy", "polars", "duckdb", "scipy"):
+        for bad in ("tushare", "tdxpy", "polars", "duckdb", "scipy",
+                    "matplotlib", "plotly", "bokeh"):
             self.assertNotIn(f'"{bad}', text.lower())
 
     def test_license_and_docs_exist(self):

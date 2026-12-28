@@ -61,6 +61,18 @@ from .synthetic import (
     make_synthetic_intraday_panel,
     make_synthetic_panel,
 )
+from .viz import (
+    decay_curve_svg,
+    gate_matrix_svg,
+    half_sample_bars_svg,
+    ic_histogram_svg,
+    ic_series_svg,
+    ic_vs_t_scatter_svg,
+    neutralization_bars_svg,
+    quantile_bars_svg,
+    single_factor_charts,
+    write_svg,
+)
 
 __all__ = [
     "__version__",
@@ -118,4 +130,15 @@ __all__ = [
     "make_synthetic_intraday_panel",
     "demo_factor_specs",
     "run_demo",
+    # visual diagnostics (zero-dependency SVG)
+    "ic_series_svg",
+    "ic_histogram_svg",
+    "quantile_bars_svg",
+    "decay_curve_svg",
+    "neutralization_bars_svg",
+    "half_sample_bars_svg",
+    "ic_vs_t_scatter_svg",
+    "gate_matrix_svg",
+    "single_factor_charts",
+    "write_svg",
 ]

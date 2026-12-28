@@ -6,7 +6,7 @@ import html
 import json
 import math
 import os
-from typing import Any, Dict, Iterable
+from typing import Any, Dict, Iterable, Optional
 
 import numpy as np
 import pandas as pd
@@ -94,6 +94,11 @@ pre { background:#0f172a; color:#e2e8f0; padding:12px; border-radius:8px;
 .kv { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:8px; }
 .kv div { background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
 .kv b { display:block; font-size:11px; color:var(--muted); font-weight:600; }
+.charts-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(360px,1fr)); gap:14px; margin:12px 0; }
+.chart-card { background:var(--card); border:1px solid var(--line); border-radius:10px;
+              padding:12px 14px 10px; box-shadow:0 1px 2px rgba(16,24,40,.03); }
+.chart-card h3 { margin:0 0 8px; font-size:13px; color:var(--muted); }
+.chart-card .chart svg { max-width:100%; height:auto; display:block; }
 """
 
 
@@ -133,9 +138,33 @@ def _layout(title: str, body: str) -> str:
 <body>{body}</body></html>"""
 
 
-def write_diagnostics_html(report: Any, path: str) -> str:
+def _charts_grid_html(charts: Dict[str, str]) -> str:
+    cards = []
+    for title, svg in (charts or {}).items():
+        if not svg:
+            continue
+        cards.append(
+            f'<div class="chart-card"><h3>{html.escape(str(title))}</h3>'
+            f'<div class="chart">{svg}</div></div>'
+        )
+    if not cards:
+        return ""
+    return '<div class="charts-grid">' + "".join(cards) + "</div>"
+
+
+def write_diagnostics_html(
+    report: Any,
+    path: str,
+    charts: Optional[Dict[str, str]] = None,
+) -> str:
     """Render a DiagnosticsReport to a standalone HTML file."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    if charts is None:
+        try:
+            from .viz import gate_matrix_svg
+            charts = {"Diagnostics gate matrix": gate_matrix_svg(report.summary)}
+        except Exception:
+            charts = {}
     p = report.panel_summary or {}
     counts = report.status_counts or {}
     chips = [f'<span class="chip">panel {p.get("rows", "—")} rows</span>',
@@ -151,8 +180,11 @@ def write_diagnostics_html(report: Any, path: str) -> str:
         '<p class="sub">Code-level checks: future truncation, row-order invariance, '
         'static patterns, cap timing, coverage, extremes, tradability.</p>',
         '<div class="card"><div class="chips">' + "".join(chips) + "</div></div>",
-        "<h2>Summary</h2>",
     ]
+    if charts:
+        body.append("<h2>Visual diagnostics</h2>")
+        body.append(_charts_grid_html(charts))
+    body.append("<h2>Summary</h2>")
     if report.summary is not None and not report.summary.empty:
         body.append(_table_html(report.summary))
     else:
@@ -186,6 +218,7 @@ def write_demo_html(
     diagnostics_report: Any,
     payload: Dict[str, Any],
     path: str,
+    charts: Optional[Dict[str, str]] = None,
 ) -> str:
     """Render the combined synthetic demo report."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -205,6 +238,13 @@ def write_demo_html(
         '<p class="sub">Methodology and core statistical/diagnostic checks on '
         'synthetic data only. No real market data, factor weights or strategy results.</p>',
         '<div class="card"><div class="chips">' + "".join(chips) + "</div></div>",
+    ]
+    if charts:
+        body.append("<h2>Visual diagnostics</h2>")
+        body.append('<p class="sub">Self-contained SVG charts generated with no '
+                    'plotting dependency.</p>')
+        body.append(_charts_grid_html(charts))
+    body.extend([
         "<h2>Factor evaluation</h2>",
         '<p class="sub">IC, Newey-West t, quantiles, autocorrelation, split-half OOS '
         'and multiple-testing gate.</p>',
@@ -225,9 +265,46 @@ def write_demo_html(
         '<li><b>low_coverage</b>: only 40% finite; warns on coverage.</li>'
         '</ul></div>',
         '<p class="small">Demo artifacts: factor_evaluation.csv · '
-        'diagnostics_summary.csv · diagnostics_details.json · demo_payload.json</p>',
-    ]
+        'diagnostics_summary.csv · diagnostics_details.json · demo_payload.json · '
+        'charts/*.svg</p>',
+    ])
     content = _layout("aqfactor-eval synthetic demo", "".join(body))
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(content)
+    return path
+
+
+def write_evaluate_html(
+    ledger_row: Dict[str, Any],
+    charts: Optional[Dict[str, str]],
+    path: str,
+    title: str = "aqfactor-eval · Factor Evaluation Report",
+) -> str:
+    """Render a standalone single-factor report with optional SVG charts."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    row = ledger_row or {}
+    factor = str(row.get("factor", "factor"))
+    body = [
+        f"<h1>{html.escape(title)}</h1>",
+        f'<p class="sub">Factor: <b>{html.escape(factor)}</b> · fwd={html.escape(str(row.get("fwd", "")))} '
+        f'· n_tests={html.escape(str(row.get("n_tests", "")))}</p>',
+    ]
+    chips = []
+    for key, label in (("pass_ic", "IC gate"), ("pass_mt", "MT gate"),
+                       ("pass_yearly", "Yearly gate")):
+        v = row.get(key)
+        if v is not None:
+            cls = "pass" if bool(v) else "warn"
+            chips.append(f'<span class="chip {cls}">{label}: {_fmt(v)}</span>')
+    if chips:
+        body.append('<div class="card"><div class="chips">' + "".join(chips) + "</div></div>")
+    if charts:
+        body.append("<h2>Visual diagnostics</h2>")
+        body.append(_charts_grid_html(charts))
+    body.append("<h2>Metrics</h2>")
+    body.append(_table_html(pd.DataFrame([row])))
+    body.append(f'<p class="small">Generated by aqfactor-eval · synthetic/independent report</p>')
+    content = _layout(title, "".join(body))
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(content)
     return path

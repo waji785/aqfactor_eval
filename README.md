@@ -6,7 +6,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![Version](https://img.shields.io/badge/version-0.1.0-blue)]()
-[![Tests](https://img.shields.io/badge/tests-58%20passed-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-66%20passed-brightgreen)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Data](https://img.shields.io/badge/data-synthetic%20only-lightgrey)]()
 
@@ -75,7 +75,8 @@ Demo 与测试全部使用**合成数据**，不包含任何真实行情、私�
 | 中性化 | 行业 + log 市值横截面 OLS 残差；原始 vs 中性化 IC、retention 与 verdict |
 | 成本门 | `net = gross - turnover × roundtrip_bp / 10000` 与通过判断 |
 | 代码诊断 | 覆盖率、极值、静态源码扫描、行顺序不变性、未来截断、bar 级市值时点、可交易性代理 |
-| 报告 | 合成 Demo、CSV / JSON / 独立 HTML 报告、CLI |
+| 可视化诊断 | 零依赖内联 SVG：IC 时序/累计 IC、IC 分布、分位收益、衰减曲线、中性化对比、分半 OOS、abs(IC) vs abs(t_NW) 散点、Gate 矩阵 |
+| 报告 | 合成 Demo、CSV / JSON / 独立 HTML 报告（内嵌 SVG）、`charts/*.svg`、CLI |
 | 可复现 | `TestSpec` 固定评估参数；所有阈值命名并集中配置 |
 
 ---
@@ -95,15 +96,17 @@ flowchart TB
         B3["stats.py<br/>Newey-West / p-value / MT threshold"]
         B4["evaluation.py<br/>IC + 分半 + 中性化 + 成本 -> ledger row"]
         B5["diagnostics.py<br/>order / future / static / cap / tradability"]
-        B6["report.py<br/>HTML / JSON / CSV"]
-        B7["synthetic.py + demo.py<br/>纯合成数据演示"]
+        B6["viz.py<br/>zero-dependency inline SVG"]
+        B7["report.py<br/>HTML / JSON / CSV"]
+        B8["synthetic.py + demo.py<br/>纯合成数据演示"]
     end
 
-    DATA --> B1 --> B2 --> B4 --> B6
+    DATA --> B1 --> B2 --> B4 --> B7
     B3 --> B4
-    DATA --> B5 --> B6
-    B7 --> B4
-    B7 --> B5
+    DATA --> B5 --> B6 --> B7
+    B4 --> B6
+    B8 --> B4
+    B8 --> B5
 ```
 
 ---
@@ -128,7 +131,7 @@ PYTHONPATH=src python -m aqfactor_eval --version
 - `numpy >= 1.24`
 - `pandas >= 2.0`
 
-不需要 NumPy 之外的数值库（不需要 SciPy / statsmodels / Polars / DuckDB）。
+不需要 NumPy 之外的数值库（不需要 SciPy / statsmodels / Polars / DuckDB），也不需要 `matplotlib` / `plotly` 等绘图库。
 
 ---
 
@@ -144,12 +147,16 @@ aqfe demo --out-dir demo_output
 
 ```text
 demo_output/
-  demo_report.html           # 合并报告：评估 + 诊断
-  diagnostics_report.html    # 诊断报告
+  demo_report.html           # 合并报告：评估 + 诊断 + 内嵌 SVG 图表
+  diagnostics_report.html    # 诊断报告（含 Gate 矩阵）
   factor_evaluation.csv      # 因子评估结果
   diagnostics_summary.csv    # 诊断汇总
   diagnostics_details.json   # 每个检查的指标与消息
-  demo_payload.json          # 完整结果
+  demo_payload.json          # 完整结果（含图表路径）
+  charts/
+    ic_vs_t_scatter.svg      # |IC| vs |t_NW| 与多重检验阈值线
+    gate_matrix.svg          # 因子诊断 Gate 矩阵
+    synthetic_alpha_*.svg    # 单因子详情：IC/累计 IC、分布、分位、衰减、中性化、分半 OOS
 ```
 
 Demo 会展示：
@@ -231,6 +238,55 @@ resid = neutralize_factor(panel, "my_factor")
 summary = neutralized_ic(panel, "my_factor", fwd_col="fwd_ret", n_tests=100)
 ```
 
+### 6. 可视化诊断（零依赖 SVG）
+
+`aqfe demo` 会自动生成自包含 SVG 图表并内嵌到 HTML 报告。也可以直接调用图表 API：
+
+```python
+from aqfactor_eval import ic_series_svg, gate_matrix_svg, single_factor_charts, write_svg
+
+# 单因子详情图表（返回 title -> SVG 字符串）
+charts = single_factor_charts(
+    ics,
+    dates=dates,
+    quantile=ev.quantile,
+    decay=decay_table,
+    neutralization=ev.neutralization,
+    half_sample=ev.split_half,
+    title_prefix="my_factor",
+)
+write_svg("charts/my_factor_ic.svg", charts["my_factor: IC and cumulative IC"])
+
+# 多因子总览
+write_svg("charts/ic_vs_t.svg", ic_vs_t_scatter_svg(eval_df, threshold=mt_threshold))
+write_svg("charts/gates.svg", gate_matrix_svg(diag.summary))
+```
+
+设计原则：
+
+- 纯 Python 生成 **inline SVG**，不依赖 `matplotlib` / `plotly` / 浏览器 / 字体文件；
+- 无 JavaScript、无外部 URL，离线 HTML 可直接分享；
+- 图表标签使用英文，避免 Linux/CI 中文字体缺失；
+- 只展示方法论与诊断信息，不内置真实账本或私有研究看板。
+
+单因子详情包含：
+
+| 图表 | 作用 |
+| :-- | :-- |
+| IC 时序 + 累计 IC | 看信号是否长期存在，还是集中在一小段 |
+| IC 分布直方图 | 看均值是否被少数极端日主导 |
+| 分位收益柱状图 | 看多空单调性与 top-minus-bottom |
+| IC 衰减曲线 | 看因子在不同 horizon 的衰减速度 |
+| 原始 vs 中性化 IC | 看是否只是市值/行业暴露 |
+| 分半 OOS IC | 看前后半段是否稳定、是否反号 |
+
+多因子总览包含：
+
+| 图表 | 作用 |
+| :-- | :-- |
+| `abs(IC) vs abs(t_NW)` 散点 | 同时看效应量与显著性，标出多重检验阈值线，按诊断状态着色 |
+| Diagnostics Gate 矩阵 | 一眼看出每个因子在 Order / Future / Static / CapTiming / Coverage / Overall 上的 PASS / WARN / BLOCKER |
+
 ---
 
 ## 评估方法论要点
@@ -277,7 +333,8 @@ aqfe demo --out-dir demo_output [--stocks 260 --days 240]
 aqfe evaluate --input <csv/parquet> --factor <col> [--fwd 20]
              [--fwd-col <col>] [--price-col close] [--min-n 100]
              [--n-tests 1] [--ref-cols a,b] [--neutralize]
-             [--json eval.json] [--print-json]
+             [--json eval.json] [--charts-dir charts] [--report-html report.html]
+             [--print-json]
 aqfe --version
 ```
 
@@ -299,7 +356,8 @@ aqfactor_eval/
 │   ├── neutralization.py  # 行业 + 市值中性化
 │   ├── evaluation.py      # 评估流水线 / 成本门
 │   ├── diagnostics.py     # 代码级诊断
-│   ├── report.py          # HTML / JSON 报告
+│   ├── viz.py             # 零依赖 inline SVG 图表
+│   ├── report.py          # HTML / JSON 报告（内嵌 SVG）
 │   ├── synthetic.py       # 合成面板与合成因子
 │   ├── demo.py            # 合成 demo
 │   ├── cli.py             # aqfe CLI
@@ -329,8 +387,9 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 - 分组单调性、重复值分组、自相关、冗余 fail loud、分半样本外；
 - 行业+市值中性化与 size exposure 识别；
 - 诊断：未来截断、全局 rank 泄漏、行顺序依赖、bar 级未来截断、市值时点、覆盖率、极值、可交易性、错误处理、报告输出；
-- CLI demo 与 evaluate 命令；
-- 源码独立性检查（无私有路径、无供应商依赖、无 Token）。
+- 可视化：SVG XML 合法性、无 `<script>` / 外部 URL、确定性输出、HTML/文本转义、空数据占位、所有图表函数；
+- CLI demo 与 evaluate 命令（含 `--charts-dir` / `--report-html`）；
+- 源码独立性检查（无私有路径、无供应商依赖、无 Token、无绘图库依赖）。
 
 CI 在 Python 3.10 / 3.12 上运行测试与合成 Demo，并上传报告 artifact。
 
@@ -344,7 +403,8 @@ CI 在 Python 3.10 / 3.12 上运行测试与合成 Demo，并上传报告 artifa
 - **统计显著 ≠ 经济有效**：仍需交易成本、容量、换手、组合约束和独立样本外验证；
 - **中性化是线性暴露控制**：不能证明因果关系，也不能替代风险模型；
 - **成本门是简化模型**：不含冲击成本、融券约束与容量；
-- **Bar 级检查聚焦市值时点**：更细的订单簿/成交序列因果需要专门的数据契约与审计。
+- **Bar 级检查聚焦市值时点**：更细的订单簿/成交序列因果需要专门的数据契约与审计；
+- **可视化只做方法诊断**：SVG 图表是静态报告，不替代交互式研究看板，也不包含真实账本榜单或私有因子暴露图。
 
 ---
 
